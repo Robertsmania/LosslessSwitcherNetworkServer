@@ -25,11 +25,29 @@ struct ContentView: View {
         }
     }
     
+    private var detectedText: String? {
+        guard let detectedSampleRate = outputDevices.detectedSampleRate else { return nil }
+        if outputDevices.enableBitDepthDetection, let bitDepth = outputDevices.detectedBitDepth {
+            return String(format: "Detected: %.1f kHz / %d bit", detectedSampleRate, bitDepth)
+        }
+        return String(format: "Detected: %.1f kHz", detectedSampleRate)
+    }
+
     var body: some View {
         VStack {
             if let text = sampleRateText {
                 Text(text)
                     .font(.system(size: 23, weight: .semibold, design: .default))
+            }
+            if let text = detectedText {
+                Text(text)
+                    .font(.system(size: 14.5, weight: .regular, design: .default))
+                    .foregroundColor(.secondary)
+            }
+            if outputDevices.isManualOverrideActive {
+                Text("Manual until next track")
+                    .font(.system(size: 14.5, weight: .regular, design: .default))
+                    .foregroundColor(.secondary)
             }
             if let device = outputDevices.selectedOutputDevice ?? outputDevices.defaultOutputDevice {
                 Text(device.name)

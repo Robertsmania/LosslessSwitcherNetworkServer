@@ -17,7 +17,29 @@ class OutputDevices: ObservableObject {
     @Published var outputDevices = [AudioDevice]()
     @Published var currentSampleRate: Float64?
     @Published var currentBitDepth: Int?
+    // Detected = the supported format nearest to what Music is playing (same units as current: kHz).
+    @Published var detectedSampleRate: Float64?
+    @Published var detectedBitDepth: Int?
+    private var detectedFormat: AudioStreamBasicDescription?
+    // Formats the device supports that share the current format's flags.
+    @Published var sampleRatesForCurrentBitDepth: [AudioStreamBasicDescription] = []
+    @Published var bitDepthsForCurrentSampleRate: [AudioStreamBasicDescription] = []
     @Published var enableBitDepthDetection = Defaults.shared.userPreferBitDepthDetection
+    @Published var enableAutoSwitch = Defaults.shared.userPreferAutoSwitch
+    private var enableAutoSwitchCancellable: AnyCancellable?
+    private var bitDepthReapplyCancellable: AnyCancellable?
+    // Set by a manual format choice: auto switching leaves the device alone until the next track starts.
+    // Only read and written on processQueue; mirrored to isManualOverrideActive on main for the UI.
+    private var manualOverride = false {
+        didSet {
+            guard manualOverride != oldValue else { return }
+            let isActive = manualOverride
+            DispatchQueue.main.async { [weak self] in
+                self?.isManualOverrideActive = isActive
+            }
+        }
+    }
+    @Published private(set) var isManualOverrideActive = false
     
     private var enableBitDepthDetectionCancellable: AnyCancellable?
     
@@ -27,6 +49,7 @@ class OutputDevices: ObservableObject {
     private var defaultChangesCancellable: AnyCancellable?
     private var timerCancellable: AnyCancellable?
     private var outputSelectionCancellable: AnyCancellable?
+    private var deviceFormatCancellable: AnyCancellable?
     
     private var consoleQueue = DispatchQueue(label: "consoleQueue", qos: .userInteractive)
     
@@ -65,6 +88,44 @@ class OutputDevices: ObservableObject {
         enableBitDepthDetectionCancellable = Defaults.shared.$userPreferBitDepthDetection.sink(receiveValue: { newValue in
             self.enableBitDepthDetection = newValue
         })
+        
+        enableAutoSwitchCancellable = Defaults.shared.$userPreferAutoSwitch
+            .dropFirst()
+            .sink(receiveValue: { [weak self] newValue in
+                guard let self else { return }
+                self.enableAutoSwitch = newValue
+                // Turning auto switching back on applies what is currently playing right away.
+                if newValue {
+                    self.setCurrentToDetected()
+                }
+            })
+        
+        // Toggling Bit Depth Switching re-applies what is currently playing right away (with auto
+        // switching on), instead of waiting for the next track. setCurrentToDetected() does its work
+        // on processQueue, after the sink above has stored the new enableBitDepthDetection value.
+        bitDepthReapplyCancellable = Defaults.shared.$userPreferBitDepthDetection
+            .dropFirst()
+            .sink(receiveValue: { [weak self] _ in
+                guard let self, self.enableAutoSwitch else { return }
+                self.processQueue.async {
+                    guard !self.manualOverride else { return }
+                    self.setCurrentToDetected()
+                }
+            })
+        
+        // Keep "current" in step with the output device's real format, including changes made
+        // outside the app (e.g. Audio MIDI Setup). Delivered via the main queue, so this runs after
+        // the device properties are stored and after upstream's own updates queued for the same change.
+        deviceFormatCancellable = Publishers.Merge4(
+            NotificationCenter.default.publisher(for: .deviceNominalSampleRateDidChange).map { _ in () },
+            NotificationCenter.default.publisher(for: .streamPhysicalFormatDidChange).map { _ in () },
+            $selectedOutputDevice.map { _ in () },
+            $defaultOutputDevice.map { _ in () }
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] in
+            self?.refreshCurrentFromDevice()
+        }
 
         
     }
@@ -161,11 +222,6 @@ class OutputDevices: ObservableObject {
             let sampleRate = Float64(first.sampleRate)
             let bitDepth = Int32(first.bitDepth)
             
-            if self.currentTrack == self.previousTrack, let prevSampleRate = currentSampleRate, prevSampleRate > sampleRate {
-                print("same track, prev sample rate is higher")
-                return
-            }
-            
             if sampleRate == 48000 && !recursion {
                 processQueue.asyncAfter(deadline: .now() + 1) {
                     self.switchLatestSampleRate(recursion: true)
@@ -211,6 +267,18 @@ class OutputDevices: ObservableObject {
             print("NEAREST FORMAT \(nearestFormat)")
             
             if let suitableFormat = nearestFormat.first {
+                // Same track, and the supported rate for this reading is below the current rate: the reading
+                // is probably not this track (e.g. the next track being prepared), so ignore it entirely.
+                // Compared in kHz, converted the same way as currentSampleRate.
+                if self.currentTrack == self.previousTrack,
+                   let currentSampleRate,
+                   suitableFormat.mSampleRate / 1000 < currentSampleRate {
+                    print("same track, current sample rate is higher")
+                    return
+                }
+                self.updateDetectedFormat(suitableFormat)
+                // Auto switching off, or a manual choice for this track: keep the detection, leave the device alone.
+                guard enableAutoSwitch, !manualOverride else { return }
                 if enableBitDepthDetection {
                     self.setFormats(device: defaultDevice, format: suitableFormat)
                 }
@@ -272,6 +340,56 @@ class OutputDevices: ObservableObject {
         }
     }
     
+    /// Read the active output device's physical format into the current values,
+    /// and the formats available alongside it. Main queue only.
+    func refreshCurrentFromDevice() {
+        guard let device = selectedOutputDevice ?? defaultOutputDevice,
+              let stream = device.streams(scope: .output)?.first,
+              let format = stream.physicalFormat else { return }
+        currentSampleRate = format.mSampleRate / 1000
+        currentBitDepth = Int(format.mBitsPerChannel)
+        
+        let available = (stream.availablePhysicalFormats ?? [])
+            .map { $0.mFormat }
+            .filter { $0.mFormatFlags == format.mFormatFlags }
+        sampleRatesForCurrentBitDepth = available.filter { $0.mBitsPerChannel == format.mBitsPerChannel }
+        bitDepthsForCurrentSampleRate = available.filter { $0.mSampleRate == format.mSampleRate }
+    }
+    
+    /// Apply a format the user picked (e.g. from the remote app) to the output device.
+    func manualSetFormat(_ format: AudioStreamBasicDescription) {
+        guard let device = selectedOutputDevice ?? defaultOutputDevice else { return }
+        processQueue.async { [self] in
+            self.manualOverride = true
+            self.setFormats(device: device, format: format)
+            self.updateSampleRate(format.mSampleRate, bitDepth: Int(format.mBitsPerChannel))
+        }
+    }
+    
+    func updateDetectedFormat(_ format: AudioStreamBasicDescription) {
+        DispatchQueue.main.async { [self] in
+            self.detectedFormat = format
+            self.detectedSampleRate = format.mSampleRate / 1000
+            self.detectedBitDepth = Int(format.mBitsPerChannel)
+        }
+    }
+
+    /// Apply the last detected format to the output device, the same way auto switching does.
+    func setCurrentToDetected() {
+        guard let format = detectedFormat,
+              let device = selectedOutputDevice ?? defaultOutputDevice else { return }
+        processQueue.async { [self] in
+            self.manualOverride = false
+            if self.enableBitDepthDetection {
+                self.setFormats(device: device, format: format)
+            }
+            else {
+                device.setNominalSampleRate(format.mSampleRate)
+            }
+            self.updateSampleRate(format.mSampleRate, bitDepth: Int(format.mBitsPerChannel))
+        }
+    }
+
     func updateSampleRate(_ sampleRate: Float64, bitDepth: Int?) {
         self.previousSampleRate = sampleRate
         self.previousBitDepth = bitDepth
@@ -322,6 +440,10 @@ class OutputDevices: ObservableObject {
         self.currentTrack = MediaTrack(trackInfo: newTrack)
         if self.previousTrack != self.currentTrack {
             self.renewTimer()
+            // A new track ends any manual override (queued ahead of the switch below).
+            processQueue.async { [unowned self] in
+                self.manualOverride = false
+            }
         }
         processQueue.async { [unowned self] in
             self.switchLatestSampleRate()

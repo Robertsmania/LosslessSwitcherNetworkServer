@@ -17,11 +17,29 @@ struct MenuView: View {
             ContentView()
             
             Divider()
+
+            Button {
+                outputDevices.setCurrentToDetected()
+            } label: {
+                Text("Set Current to Detected")
+            }
+            .disabled(outputDevices.detectedSampleRate == nil)
             
             Button {
                 defaults.userPreferIconStatusBarItem.toggle()
             } label: {
                 Text(defaults.statusBarItemTitle)
+            }
+            
+            Button {
+                defaults.userPreferAutoSwitch.toggle()
+            } label: {
+                HStack {
+                    Text("Auto Switching")
+                    if defaults.userPreferAutoSwitch {
+                        Image(systemName: "checkmark")
+                    }
+                }
             }
             
             Button {
@@ -45,6 +63,40 @@ struct MenuView: View {
                     }
                 }
             }
+            
+            Menu {
+                ForEach(outputDevices.sampleRatesForCurrentBitDepth.indices, id: \.self) { index in
+                    let format = outputDevices.sampleRatesForCurrentBitDepth[index]
+                    Button {
+                        outputDevices.manualSetFormat(format)
+                    } label: {
+                        Text(String(format: "%.1f kHz", format.mSampleRate / 1000))
+                        if format.mSampleRate / 1000 == outputDevices.currentSampleRate {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            } label: {
+                Text("Set Rate")
+            }
+            .disabled(outputDevices.sampleRatesForCurrentBitDepth.isEmpty)
+            
+            Menu {
+                ForEach(outputDevices.bitDepthsForCurrentSampleRate.indices, id: \.self) { index in
+                    let format = outputDevices.bitDepthsForCurrentSampleRate[index]
+                    Button {
+                        outputDevices.manualSetFormat(format)
+                    } label: {
+                        Text("\(format.mBitsPerChannel) bit")
+                        if Int(format.mBitsPerChannel) == outputDevices.currentBitDepth {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            } label: {
+                Text("Set Bit Depth")
+            }
+            .disabled(outputDevices.bitDepthsForCurrentSampleRate.isEmpty)
             
             Menu {
                 Button {

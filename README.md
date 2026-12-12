@@ -4,6 +4,50 @@
 </p>
 
 #  
+This is a fork of [LosslessSwitcher](https://github.com/vincentneo/LosslessSwitcher) by Vincent Neo, based on its version 2.0.
+
+It adds a Bonjour network server so the iOS companion app [LosslessSwitcherRemote](https://github.com/Robertsmania/LosslessSwitcherRemote) can monitor and control LosslessSwitcher from your iPhone or iPad, along with a few additions to the menu.
+
+## What this fork adds
+
+### Network server
+- Advertises itself on your local network with Bonjour (`_lossless-switcher._tcp`), so LosslessSwitcherRemote finds it automatically.
+- Sends connected remotes the current and detected sample rate and bit depth, the output device, the settings below and the formats the device supports, and pushes updates whenever they change.
+- Remotes can turn Auto Switching and Bit Depth Switching on or off, set the current format to the detected one, or pick a specific sample rate or bit depth.
+- Several remotes can be connected at the same time.
+
+### Menu additions
+- **Current and Detected**: Detected is the supported format closest to what Music is playing; Current is what the output device is actually using. The menu shows both, and the menu bar can too, for example `C:96/24 | D:44.1` (choose **Show Sample Rate**).
+- **Set Current to Detected** switches the device to the detected format.
+- **Auto Switching**: when off, LosslessSwitcher keeps detecting each track but leaves the device alone, so you can switch by hand with Set Current to Detected. Turning it back on applies the detected format right away.
+- **Set Rate** and **Set Bit Depth** list the formats your device supports. A manual choice holds until the next track starts, and the menu shows **Manual until next track** while it does.
+
+### Other changes from LosslessSwitcher 2.0
+- Current always reflects the device's real format, including changes made elsewhere, such as in Audio MIDI Setup.
+- The Bit Depth Switching setting is remembered between launches, and toggling it takes effect immediately when Auto Switching is on.
+- A lower-rate reading during the same track (for example, the next track being prepared) no longer switches the device down mid-track.
+- Only one detector runs; LosslessSwitcher 2.0 started two.
+
+## Installation
+This version requires macOS 15 Sequoia or later.
+
+Go to the Releases page of this repository [(link to the latest release)](https://github.com/Robertsmania/LosslessSwitcherNetworkServer/releases/latest), download the `.zip` file and drag the app to your Applications folder. Earlier releases of this fork are based on LosslessSwitcher 1.x, for older versions of macOS.
+
+If you wish to have it running when logging in, you should be able to add LosslessSwitcher in System Settings:
+```
+> General > Login Items & Extensions > Add LosslessSwitcher app
+```
+
+If macOS asks whether LosslessSwitcher may accept incoming network connections, allow it so that LosslessSwitcherRemote can connect.
+
+## Building from source
+Open `Quality.xcodeproj`, choose your own team under Signing & Capabilities, and run the `LosslessSwitcher` scheme.
+
+The project follows the `master` branch of the [mediaremote-adapter](https://github.com/ejbills/mediaremote-adapter) package, and newer commits of it no longer compile with this code. If Xcode updates `Package.resolved` and the build fails in `MediaRemoteController.swift`, discard the change to `Package.resolved` to return to the pinned version. From the command line, build with `xcodebuild -onlyUsePackageVersionsFromResolvedFile`.
+
+Below is the README from the original LosslessSwitcher project:
+
+-----
 
 LosslessSwitcher switches your current audio device's sample rate to match the currently playing lossless song on your Apple Music app, automatically.
 

@@ -9,19 +9,27 @@ import SwiftUI
 
 struct SampleRateLabel: View {
     @EnvironmentObject private var outputDevices: OutputDevices
-    var body: some View {
-        if let currentSampleRate = outputDevices.currentSampleRate {
-            if outputDevices.enableBitDepthDetection {
-                if let bitDepth = outputDevices.currentBitDepth {
-                    Text(String(format: "%.1f kHz / %d bit", currentSampleRate, bitDepth))
-                } else {
-                    Text(String(format: "%.1f kHz / ? bit", currentSampleRate))
-                }
-            } else {
-                Text(String(format: "%.1f kHz", currentSampleRate))
-            }
-        } else {
-            Text("Unknown")
+    
+    // Current and Detected, e.g. "C:96/24 | D:44.1" (detected bit depth added when Bit Depth Switching is on).
+    private var title: String {
+        let currentBitDepth = outputDevices.currentBitDepth ?? 0
+        var title = "C:\(kHzString(outputDevices.currentSampleRate))/\(currentBitDepth) | D:\(kHzString(outputDevices.detectedSampleRate))"
+        if outputDevices.enableBitDepthDetection {
+            title += "/\(outputDevices.detectedBitDepth ?? 0)"
         }
+        return title
+    }
+    
+    /// kHz without a decimal point for whole values ("96"), one decimal otherwise ("44.1"), "0" when unknown.
+    private func kHzString(_ kHz: Float64?) -> String {
+        guard let kHz, kHz >= 1 else { return "0" }
+        if floor(kHz) == kHz {
+            return String(format: "%.0f", kHz)
+        }
+        return String(format: "%.1f", kHz)
+    }
+    
+    var body: some View {
+        Text(title)
     }
 }

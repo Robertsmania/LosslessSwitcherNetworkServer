@@ -14,23 +14,32 @@ class Defaults: ObservableObject {
     private let kUserPreferBitDepthDetection = "com.vincent-neo.LosslessSwitcher-Key-BitDepthDetection"
     private let kShellScriptPath = "KeyShellScriptPath"
     private let kUserPreferSampleRateMultiples = "PreferSampleRateMultiples"
+    private let kUserPreferAutoSwitch = "PreferAutoSwitch"
     
     private init() {
         UserDefaults.standard.register(defaults: [
             kUserPreferIconStatusBarItem : true,
             kUserPreferBitDepthDetection : false,
-            kUserPreferSampleRateMultiples : false
+            kUserPreferSampleRateMultiples : false,
+            kUserPreferAutoSwitch : true
         ])
         
         self.shellScriptPath = UserDefaults.standard.string(forKey: kShellScriptPath)
         self.userPreferIconStatusBarItem = UserDefaults.standard.bool(forKey: kUserPreferIconStatusBarItem)
         self.userPreferBitDepthDetection = UserDefaults.standard.bool(forKey: kUserPreferBitDepthDetection)
         self.userPreferSampleRateMultiples = UserDefaults.standard.bool(forKey: kUserPreferSampleRateMultiples)
+        self.userPreferAutoSwitch = UserDefaults.standard.bool(forKey: kUserPreferAutoSwitch)
     }
     
     @Published var userPreferSampleRateMultiples: Bool {
         willSet {
             UserDefaults.standard.set(newValue, forKey: kUserPreferSampleRateMultiples)
+        }
+    }
+    
+    @Published var userPreferAutoSwitch: Bool {
+        willSet {
+            UserDefaults.standard.set(newValue, forKey: kUserPreferAutoSwitch)
         }
     }
     
@@ -55,7 +64,11 @@ class Defaults: ObservableObject {
         }
     }
     
-    @Published var userPreferBitDepthDetection: Bool
+    @Published var userPreferBitDepthDetection: Bool {
+        willSet {
+            UserDefaults.standard.set(newValue, forKey: kUserPreferBitDepthDetection)
+        }
+    }
     
     
     @MainActor func setPreferBitDepthDetection(newValue: Bool) {
