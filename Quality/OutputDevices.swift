@@ -40,6 +40,8 @@ class OutputDevices: ObservableObject {
         }
     }
     @Published private(set) var isManualOverrideActive = false
+    // The track the detected format was last recorded for. Only read and written on processQueue.
+    private var detectedTrack: MediaTrack?
     
     private var enableBitDepthDetectionCancellable: AnyCancellable?
     
@@ -267,15 +269,19 @@ class OutputDevices: ObservableObject {
             print("NEAREST FORMAT \(nearestFormat)")
             
             if let suitableFormat = nearestFormat.first {
-                // Same track, and the supported rate for this reading is below the current rate: the reading
-                // is probably not this track (e.g. the next track being prepared), so ignore it entirely.
-                // Compared in kHz, converted the same way as currentSampleRate.
-                if self.currentTrack == self.previousTrack,
+                // This track already has a detection, and the supported rate for this reading is below the
+                // current rate: the reading is probably not this track (e.g. the next track being prepared),
+                // so ignore it entirely. Keyed on the detected track rather than previousTrack, because
+                // MediaRemote sends several events per track change, which makes previousTrack == currentTrack
+                // before the first check runs. Compared in kHz, converted the same way as currentSampleRate.
+                if let currentTrack = self.currentTrack,
+                   currentTrack == self.detectedTrack,
                    let currentSampleRate,
                    suitableFormat.mSampleRate / 1000 < currentSampleRate {
                     print("same track, current sample rate is higher")
                     return
                 }
+                self.detectedTrack = self.currentTrack
                 self.updateDetectedFormat(suitableFormat)
                 // Auto switching off, or a manual choice for this track: keep the detection, leave the device alone.
                 guard enableAutoSwitch, !manualOverride else { return }
